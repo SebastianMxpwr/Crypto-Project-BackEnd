@@ -37,65 +37,12 @@ public static class BacktestEngine
         SimulatedBroker broker, double initialCash = 10_000, int tradeFrom = 0, bool closeAtEnd = false,
         int candlesPerYear = 8760)
     {
-        var pf = new Portfolio(initialCash);
-        var rm = new RiskManager(risk);
-        var equity = new List<double>(candles.Count - tradeFrom);
-        Signal pending = Signal.Hold;
-        double pendingAtr = 0;
-
+        var session = new BotSession(strategy, risk, broker, initialCash, candlesPerYear);
         // Candles before tradeFrom are warm-up only: the strategy sees them through the history, nothing is traded or counted.
-        for (int i = tradeFrom; i < candles.Count; i++)
-        {
-            var c = candles[i];
-            double before = equity.Count == 0 ? initialCash : equity[^1];
-
-            // 1. Orders decided at the previous close fill at this candle's Open.
-            if (pending == Signal.EnterLong && !pf.InPosition && !rm.KillSwitchTriggered)
-            {
-                double qty = rm.Size(pf.Equity(c.Open), c.Open, pendingAtr);
-                broker.Buy(pf, c.Time, c.Open, qty, rm.StopPrice(c.Open, pendingAtr));
-            }
-            else if (pending == Signal.ExitLong) broker.Sell(pf, c.Time, c.Open, "señal");
-            pending = Signal.Hold;
-
-            // 2. Stop-loss, then mark to the Close and check the daily-loss kill switch.
-            broker.TryStop(pf, c);
-            double eq = pf.Equity(c.Close);
-            if (rm.Update(c.Time, before, eq) && pf.InPosition)
-            {
-                broker.Sell(pf, c.Time, c.Close, "kill-switch");
-                eq = pf.Equity(c.Close);
-            }
-            equity.Add(eq);
-
-            // 3. Decide with history up to this closed candle.
-            if (rm.KillSwitchTriggered) continue;
-            var h = new Prefix(candles, i + 1);
-            pending = strategy.OnCandle(h);
-            if (pending == Signal.EnterLong)
-            {
-                var atr = Indicators.Atr(h, risk.AtrPeriod);
-                if (atr is null || pf.InPosition) pending = Signal.Hold; else pendingAtr = atr.Value;
-            }
-        }
-
-        if (closeAtEnd && pf.InPosition)
-        {
-            broker.Sell(pf, candles[^1].Time, candles[^1].Close, "fin de ventana");
-            equity[^1] = pf.Equity(candles[^1].Close);
-        }
-
-        var m = Metrics.From(tradeFrom == 0 ? candles : candles.Skip(tradeFrom).ToList(), equity, pf.Trades, initialCash, pf.FeesPaid, rm.KillSwitchTriggered, candlesPerYear);
-        return new BacktestResult(pf.Trades, equity, m, rm.KillSwitchTime);
-    }
-
-    // Read-only view of the first n candles: the strategy cannot index into the future.
-    private sealed class Prefix(IReadOnlyList<Candle> src, int n) : IReadOnlyList<Candle>
-    {
-        public int Count => n;
-        public Candle this[int i] => i < n ? src[i] : throw new IndexOutOfRangeException();
-        public IEnumerator<Candle> GetEnumerator() { for (int i = 0; i < n; i++) yield return src[i]; }
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        for (int i = 0; i < candles.Count; i++)
+            if (i < tradeFrom) session.Warm(candles[i]); else session.OnCandle(candles[i]);
+        if (closeAtEnd) session.Close("fin de ventana");
+        return session.Result();
     }
 }
 

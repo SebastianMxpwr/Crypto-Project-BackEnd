@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Crypto.Core\Crypto.Core.csproj" />
     <ProjectReference Include="..\Crypto.MarketData\Crypto.MarketData.csproj" />
+    <ProjectReference Include="..\Crypto.Backtest\Crypto.Backtest.csproj" />
   </ItemGroup>
 
 </Project>

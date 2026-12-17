@@ -12,6 +12,7 @@ public sealed class RiskManager(RiskSettings s)
     private DateOnly? _day;
     private double _dayStartEquity;
 
+    public double DayStartEquity => _dayStartEquity;
     public bool KillSwitchTriggered { get; private set; }
     public DateTimeOffset? KillSwitchTime { get; private set; }
 

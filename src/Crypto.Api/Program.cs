@@ -18,6 +18,8 @@ builder.Services.AddHttpClient<BinanceKlinesClient>(c =>
 builder.Services.AddSingleton(_ => new HistoricalStore(builder.Configuration["MarketData:DbPath"]));
 builder.Services.AddSingleton<HistoryService>();
 builder.Services.AddSingleton<PriceStore>();
+builder.Services.AddSingleton<IBotFeedFactory, BotFeedFactory>();
+builder.Services.AddSingleton<BotRunner>();
 builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
@@ -42,7 +44,9 @@ app.MapGet("/api/coins/{id}/history", async (string id, string? range, HistorySe
     var res = await history.GetAsync(coin, range ?? "7d", spec, ct);
     return res is null ? Results.Json(new { error = "Historial no disponible" }, statusCode: 503) : Results.Ok(res);
 });
+app.MapBotEndpoints();
 app.MapHub<PricesHub>("/hubs/prices");
+app.MapHub<BotHub>("/hubs/bot");
 
 app.Run();
 
