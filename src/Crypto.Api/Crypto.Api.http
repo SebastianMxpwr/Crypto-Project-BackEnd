@@ -1,6 +1,6 @@
-@Crypto.Api_HostAddress = http://localhost:5298
+@Crypto.Api_HostAddress = http://localhost:5080
 
-GET {{Crypto.Api_HostAddress}}/weatherforecast/
+GET {{Crypto.Api_HostAddress}}/api/prices
 Accept: application/json
 
 ###
