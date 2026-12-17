@@ -46,6 +46,17 @@ La base queda por defecto en `%LOCALAPPDATA%/CryptoPulse/market.db`. Los resulta
 
 La llave de CoinGecko es opcional; si la tienes, guárdala con `dotnet user-secrets set CoinGecko:ApiKey <llave> --project src/Crypto.Api`. Nunca va en `appsettings`.
 
+### Portafolio simulado
+
+Registro manual de compras y ventas ficticias con costo promedio (sin saldo en efectivo ni comisiones). Se guarda en `Portfolio:DbPath` (por omisión `%LOCALAPPDATA%/CryptoPulse/portfolio.db`, aparte de `market.db` porque son datos del usuario).
+
+| Endpoint | Qué hace |
+|----------|----------|
+| `GET /api/portfolio` | posiciones y totales con valor y P/L (`null` si falta el precio) |
+| `GET /api/portfolio/trades` | historial, de la más reciente a la más vieja |
+| `POST /api/portfolio/trades` | `{ coinId, side: "buy"\|"sell", quantity, priceUsd?, executedAt? }`; sin precio usa el actual. 400 datos inválidos, 409 sobreventa, 503 sin precio |
+| `DELETE /api/portfolio/trades/{id}` | 204; 404 si no existe; 409 si deja saldo negativo |
+
 El front (Angular 22) está en el repo `Crypto-Project-Front`, rama `v2`.
 
 Datos de precios: [CoinGecko](https://www.coingecko.com).
