@@ -8,6 +8,8 @@ public record TradeRequest(string? CoinId, string? Side, decimal? Quantity, deci
 public static class PortfolioEndpoints
 {
     private static readonly TimeSpan FutureTolerance = TimeSpan.FromMinutes(1);
+    // Validate-then-write must be atomic, or two concurrent sells could both pass the ledger check.
+    private static readonly Lock WriteLock = new();
 
     public static void MapPortfolioEndpoints(this WebApplication app)
     {
@@ -31,17 +33,24 @@ public static class PortfolioEndpoints
             }
 
             var trade = new PortfolioTrade(long.MaxValue, coin.Id, q.Side, q.Quantity.Value, price.Value, q.ExecutedAt ?? now);
-            if (Ledger.Compute([.. store.List(), trade]).Error is { } e) return Oversold(coins, e);
-            return Results.Created($"/api/portfolio/trades/{trade.Id}", store.Add(trade));
+            lock (WriteLock)
+            {
+                if (Ledger.Compute([.. store.List(), trade]).Error is { } e) return Oversold(coins, e);
+                var saved = store.Add(trade);
+                return Results.Created($"/api/portfolio/trades/{saved.Id}", saved);
+            }
         });
 
         app.MapDelete("/api/portfolio/trades/{id:long}", (long id, PortfolioStore store, HistoryService coins) =>
         {
-            var all = store.List();
-            if (!all.Any(t => t.Id == id)) return Results.NotFound(new { error = "Operación no encontrada" });
-            if (Ledger.Compute(all.Where(t => t.Id != id)).Error is { } e) return Oversold(coins, e);
-            store.Delete(id);
-            return Results.NoContent();
+            lock (WriteLock)
+            {
+                var all = store.List();
+                if (!all.Any(t => t.Id == id)) return Results.NotFound(new { error = "Operación no encontrada" });
+                if (Ledger.Compute(all.Where(t => t.Id != id)).Error is { } e) return Oversold(coins, e);
+                store.Delete(id);
+                return Results.NoContent();
+            }
         });
 
         app.MapGet("/api/portfolio", (PortfolioStore store, HistoryService coins, PriceStore prices) =>
