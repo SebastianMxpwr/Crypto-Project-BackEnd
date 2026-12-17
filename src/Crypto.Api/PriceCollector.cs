@@ -38,9 +38,9 @@ public class PriceCollector(
                 ex.StatusCode, ex.Message);
             return ex.StatusCode == HttpStatusCode.TooManyRequests;
         }
-        catch (Exception ex) when (ex is System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested) // cualquier otro fallo no debe tumbar la API
         {
-            log.LogWarning("Respuesta invalida o tiempo agotado de CoinGecko: {Message}. Se conserva el ultimo snapshot", ex.Message);
+            log.LogWarning("Fallo al actualizar precios: {Message}. Se conserva el ultimo snapshot", ex.Message);
         }
         return false;
     }
