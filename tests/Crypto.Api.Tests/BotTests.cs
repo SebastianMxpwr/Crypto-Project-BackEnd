@@ -45,7 +45,7 @@ public class BotTests
     static StringContent Body(object o) => new(JsonSerializer.Serialize(o), Encoding.UTF8, "application/json");
 
     static object Start(string mode = "demo", string coin = "bitcoin", string interval = "1m", int fast = 20, int slow = 50) =>
-        new { mode, coinId = coin, interval, fast, slow, initialCash = 10000 };
+        new { mode, coinId = coin, interval, strategy = "sma-cross", @params = new { fast, slow }, regimeFilter = false, initialCash = 10000 };
 
     static async Task<JsonElement> Json(HttpResponseMessage r) => JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement.Clone();
 
@@ -139,7 +139,7 @@ public class BotTests
         await http.PostAsync("/api/bot/stop", null);
 
         Assert.Equal(["status", "candles", "equity", "trades"], snap.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(["state", "mode", "coinId", "symbol", "interval", "fast", "slow", "seed", "startedAt", "initialCash", "equity", "cash",
+        Assert.Equal(["state", "mode", "coinId", "symbol", "interval", "strategy", "strategyName", "params", "regimeFilter", "seed", "startedAt", "initialCash", "equity", "cash",
             "position", "dayStartEquity", "maxDailyLossPct", "killSwitchAt", "metrics", "candlesProcessed", "lastCandleTime", "error"],
             snap.GetProperty("status").EnumerateObject().Select(p => p.Name));
         Assert.Equal(["totalReturnPct", "buyHoldReturnPct", "maxDrawdownPct", "sharpe", "winRatePct", "profitFactor", "trades", "feesPaid",
@@ -177,7 +177,7 @@ public class BotTests
         var expected = BacktestEngine.Run(new SyntheticFeed(42).Generate(5000), new SmaCrossStrategy(20, 50), new RiskSettings(), new SimulatedBroker(),
             candlesPerYear: Intervals.CandlesPerYear("1h"));
 
-        var res = await http.PostAsync("/api/backtest/run", Body(new { source = "synthetic", coinId = "bitcoin", interval = "1h", fast = 20, slow = 50, initialCash = 10000 }));
+        var res = await http.PostAsync("/api/backtest/run", Body(new { source = "synthetic", coinId = "bitcoin", interval = "1h", strategy = "sma-cross", @params = new { fast = 20, slow = 50 }, regimeFilter = false, initialCash = 10000 }));
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var j = await Json(res);

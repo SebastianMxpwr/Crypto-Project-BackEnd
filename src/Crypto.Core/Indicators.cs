@@ -46,4 +46,45 @@ public static class Indicators
         }
         return atr;
     }
+
+    /// <summary>(last - SMA) / StdDev over the last `period` values; null when short of data or the deviation is 0.</summary>
+    public static double? ZScore(IReadOnlyList<double> v, int period)
+    {
+        var mean = Sma(v, period);
+        var sd = StdDev(v, period);
+        return mean is null || sd is null or 0 ? null : (v[^1] - mean.Value) / sd.Value;
+    }
+
+    public static (double Middle, double Upper, double Lower)? Bollinger(IReadOnlyList<double> v, int period, double k)
+    {
+        var mean = Sma(v, period);
+        var sd = StdDev(v, period);
+        return mean is null || sd is null ? null : (mean.Value, mean.Value + k * sd.Value, mean.Value - k * sd.Value);
+    }
+
+    /// <summary>Highest High of the `n` candles BEFORE the last one (the current candle is excluded so a breakout is real).</summary>
+    public static double? HighestHigh(IReadOnlyList<Candle> c, int n)
+    {
+        if (n < 1 || c.Count < n + 1) return null;
+        double m = double.MinValue;
+        for (int i = c.Count - 1 - n; i < c.Count - 1; i++) m = Math.Max(m, c[i].High);
+        return m;
+    }
+
+    public static double? LowestLow(IReadOnlyList<Candle> c, int n)
+    {
+        if (n < 1 || c.Count < n + 1) return null;
+        double m = double.MaxValue;
+        for (int i = c.Count - 1 - n; i < c.Count - 1; i++) m = Math.Min(m, c[i].Low);
+        return m;
+    }
+
+    /// <summary>Kaufman efficiency ratio: |c[t] - c[t-n]| / sum |c[i] - c[i-1]|; 0 = pure noise, 1 = straight line. Null without data or movement.</summary>
+    public static double? EfficiencyRatio(IReadOnlyList<double> v, int n)
+    {
+        if (n < 1 || v.Count < n + 1) return null;
+        double path = 0;
+        for (int i = v.Count - n; i < v.Count; i++) path += Math.Abs(v[i] - v[i - 1]);
+        return path == 0 ? null : Math.Abs(v[^1] - v[v.Count - 1 - n]) / path;
+    }
 }

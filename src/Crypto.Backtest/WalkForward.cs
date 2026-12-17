@@ -3,25 +3,32 @@ using Crypto.Core;
 namespace Crypto.Backtest;
 
 public record WindowResult(int Index, DateTimeOffset TestFrom, DateTimeOffset TestTo, int? Fast, int? Slow,
-    double? TrainSharpe, double TestReturnPct, int TestTrades, bool KillSwitch);
+    double? TrainSharpe, double TestReturnPct, int TestTrades, bool KillSwitch, IReadOnlyDictionary<string, double>? Params = null);
 
 public record WalkForwardResult(IReadOnlyList<WindowResult> Windows, Metrics OutOfSample, IReadOnlyList<double> Equity);
 
 public static class WalkForward
 {
-    private static readonly int[] Fasts = [10, 20, 30];
-    private static readonly int[] Slows = [50, 100, 150];
     private const int MinTrainTrades = 5;
 
-    /// <summary>
-    /// Sliding windows of `train` + `test` candles, advancing `test`. Parameters are picked on train only (Sharpe),
-    /// then run on test with the previous train candles as warm-up; capital is chained between windows.
-    /// </summary>
+    /// <summary>SMA-cross grid (fast {10,20,30} x slow {50,100,150}); `factory` builds each candidate, as in B2.</summary>
     public static WalkForwardResult Run(IReadOnlyList<Candle> candles, int train, int test, RiskSettings risk,
         SimulatedBroker broker, double initialCash = 10_000, int candlesPerYear = 8760,
         Func<int, int, IStrategy>? factory = null)
     {
         factory ??= (f, s) => new SmaCrossStrategy(f, s);
+        return Run(candles, train, test, risk, broker, StrategyCatalog.Grid("sma-cross"),
+            p => factory((int)p["fast"], (int)p["slow"]), initialCash, candlesPerYear);
+    }
+
+    /// <summary>
+    /// Sliding windows of `train` + `test` candles, advancing `test`. Parameters are picked from `grid` on train only (Sharpe),
+    /// then run on test with the previous train candles as warm-up; capital is chained between windows.
+    /// </summary>
+    public static WalkForwardResult Run(IReadOnlyList<Candle> candles, int train, int test, RiskSettings risk,
+        SimulatedBroker broker, IReadOnlyList<IReadOnlyDictionary<string, double>> grid,
+        Func<IReadOnlyDictionary<string, double>, IStrategy> factory, double initialCash = 10_000, int candlesPerYear = 8760)
+    {
         var windows = new List<WindowResult>();
         var equity = new List<double>();
         var trades = new List<Trade>();
@@ -33,25 +40,24 @@ public static class WalkForward
         {
             int testStart = s + train, end = testStart + test;
             var trainSlice = candles.Skip(s).Take(train).ToList();
-            int? bf = null, bs = null;
+            IReadOnlyDictionary<string, double>? chosen = null;
             double? best = null;
-            foreach (var f in Fasts)
-                foreach (var sl in Slows.Where(x => f < x))
-                {
-                    var m = BacktestEngine.Run(trainSlice, factory(f, sl), risk, broker, initialCash, candlesPerYear: candlesPerYear).Metrics;
-                    if (m.Trades < MinTrainTrades) continue;
-                    if (best is null || m.Sharpe > best) { best = m.Sharpe; bf = f; bs = sl; }
-                }
+            foreach (var p in grid)
+            {
+                var m = BacktestEngine.Run(trainSlice, factory(p), risk, broker, initialCash, candlesPerYear: candlesPerYear).Metrics;
+                if (m.Trades < MinTrainTrades) continue;
+                if (best is null || m.Sharpe > best) { best = m.Sharpe; chosen = p; }
+            }
 
             if (firstTest < 0) firstTest = testStart;
             lastEnd = end;
             double startCash = cash;
             bool kill = false;
             int nTrades = 0;
-            if (bf is null) equity.AddRange(Enumerable.Repeat(cash, test)); // no qualifying params: stay in cash
+            if (chosen is null) equity.AddRange(Enumerable.Repeat(cash, test)); // no qualifying params: stay in cash
             else
             {
-                var r = BacktestEngine.Run(candles.Skip(s).Take(train + test).ToList(), factory(bf.Value, bs!.Value), risk, broker,
+                var r = BacktestEngine.Run(candles.Skip(s).Take(train + test).ToList(), factory(chosen), risk, broker,
                     cash, train, true, candlesPerYear);
                 equity.AddRange(r.Equity);
                 trades.AddRange(r.Trades);
@@ -61,8 +67,10 @@ public static class WalkForward
                 anyKill |= kill;
                 nTrades = r.Trades.Count;
             }
-            windows.Add(new WindowResult(w, candles[testStart].Time, candles[end - 1].Time, bf, bs, best,
-                (cash / startCash - 1) * 100, nTrades, kill));
+            windows.Add(new WindowResult(w, candles[testStart].Time, candles[end - 1].Time,
+                chosen is not null && chosen.TryGetValue("fast", out var f) ? (int)f : null,
+                chosen is not null && chosen.TryGetValue("slow", out var sl) ? (int)sl : null, best,
+                (cash / startCash - 1) * 100, nTrades, kill, chosen));
         }
 
         var oos = firstTest < 0 ? [] : candles.Skip(firstTest).Take(lastEnd - firstTest).ToList();

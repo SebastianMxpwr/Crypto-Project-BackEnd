@@ -6,8 +6,9 @@ using Crypto.MarketData;
 namespace Crypto.Api;
 
 public record BacktestRequest(string Source, string CoinId, string Interval, string? From, string? To, int? Seed, int? Candles,
-    int Fast, int Slow, double InitialCash);
-public record WalkForwardRequest(string CoinId, string Interval, string? From, int? Train, int? Test, double InitialCash);
+    string? Strategy, Dictionary<string, double>? Params, bool RegimeFilter, double InitialCash);
+public record WalkForwardRequest(string CoinId, string Interval, string? From, int? Train, int? Test, string? Strategy, bool RegimeFilter, double InitialCash);
+public record CompareRequest(string CoinId, string Interval, string? From, string? Until, int? Train, int? Test, bool IncludeHoldout, double InitialCash);
 public record BacktestResponse(Metrics Metrics, EquityPoint[] Equity, TradeDto[] Trades, int CandlesCount);
 public record WalkForwardResponse(IReadOnlyList<WindowResult> Windows, Metrics OutOfSample, EquityPoint[] Equity);
 
@@ -16,6 +17,7 @@ public static class BotEndpoints
     private static readonly string[] BacktestIntervals = ["1h", "4h", "1d"];
     private static readonly DateTimeOffset DefaultFrom = new(2022, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private const int MinTrain = 150; // largest slow of the walk-forward grid
+    private const int MinCandles = 100;
 
     public static void MapBotEndpoints(this WebApplication app)
     {
@@ -26,12 +28,14 @@ public static class BotEndpoints
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
         });
+        app.MapGet("/api/strategies", () => StrategyCatalog.All);
         app.MapPost("/api/bot/stop", async (BotRunner bot) => Results.Ok(await bot.StopAsync()));
 
         app.MapPost("/api/backtest/run", (BacktestRequest q, HistoryService coins, HistoricalStore store, BinanceKlinesClient client, ILogger<BacktestRequest> log, CancellationToken ct) =>
             Guard(async () =>
             {
-                var interval = Check(q.Interval, q.Fast, q.Slow, q.InitialCash);
+                var interval = Check(q.Interval, q.InitialCash);
+                var strategy = StrategyCatalog.Create(q.Strategy ?? "sma-cross", q.Params, q.RegimeFilter);
                 List<Candle> candles;
                 if (q.Source == "synthetic")
                 {
@@ -42,9 +46,9 @@ public static class BotEndpoints
                 else if (q.Source == "binance")
                     candles = await LoadReal(q.CoinId, interval, ParseDate(q.From, "from") ?? DefaultFrom, ParseDate(q.To, "to"), coins, store, client, log, ct);
                 else throw new ArgumentException("La fuente debe ser synthetic o binance");
-                if (candles.Count < q.Slow + 2) throw new ArgumentException("No hay suficientes velas para el backtest");
+                if (candles.Count < MinCandles) throw new ArgumentException("No hay suficientes velas para el backtest");
 
-                var r = BacktestEngine.Run(candles, new SmaCrossStrategy(q.Fast, q.Slow), new RiskSettings(), new SimulatedBroker(), q.InitialCash,
+                var r = BacktestEngine.Run(candles, strategy, new RiskSettings(), new SimulatedBroker(), q.InitialCash,
                     candlesPerYear: Intervals.CandlesPerYear(interval));
                 return new BacktestResponse(r.Metrics, Curve(r.Equity, candles, 0), [.. r.Trades.Select(TradeDto.From)], candles.Count);
             }));
@@ -52,14 +56,31 @@ public static class BotEndpoints
         app.MapPost("/api/backtest/walkforward", (WalkForwardRequest q, HistoryService coins, HistoricalStore store, BinanceKlinesClient client, ILogger<BacktestRequest> log, CancellationToken ct) =>
             Guard(async () =>
             {
-                var interval = Check(q.Interval, 2, 3, q.InitialCash);
+                var interval = Check(q.Interval, q.InitialCash);
+                var id = q.Strategy ?? "sma-cross";
+                StrategyCatalog.Info(id);
                 int train = q.Train ?? 4320, test = q.Test ?? 720;
                 if (train < MinTrain || test < 1) throw new ArgumentException($"train debe ser al menos {MinTrain} y test mayor que 0");
                 var candles = await LoadReal(q.CoinId, interval, ParseDate(q.From, "from") ?? DefaultFrom, null, coins, store, client, log, ct);
                 if (candles.Count < train + test) throw new ArgumentException("No hay suficientes velas para una ventana");
 
-                var r = WalkForward.Run(candles, train, test, new RiskSettings(), new SimulatedBroker(), q.InitialCash, Intervals.CandlesPerYear(interval));
+                var r = WalkForward.Run(candles, train, test, new RiskSettings(), new SimulatedBroker(), StrategyCatalog.Grid(id),
+                    p => StrategyCatalog.Create(id, p, q.RegimeFilter), q.InitialCash, Intervals.CandlesPerYear(interval));
                 return new WalkForwardResponse(r.Windows, r.OutOfSample, Curve(r.Equity, candles, train)); // equity starts at the first test candle
+            }));
+
+        app.MapPost("/api/backtest/compare", (CompareRequest q, HistoryService coins, HistoricalStore store, BinanceKlinesClient client, ILogger<BacktestRequest> log, CancellationToken ct) =>
+            Guard(async () =>
+            {
+                var interval = Check(q.Interval, q.InitialCash);
+                var (dTrain, dTest) = Compare.DefaultWindows(interval);
+                int train = q.Train ?? dTrain, test = q.Test ?? dTest;
+                if (train < MinTrain || test < 1) throw new ArgumentException($"train debe ser al menos {MinTrain} y test mayor que 0");
+                // The last year is held out (not used to compare) unless asked otherwise.
+                DateTimeOffset? until = q.IncludeHoldout ? null : ParseDate(q.Until, "until") ?? DateTimeOffset.UtcNow.AddDays(-365);
+                var candles = await LoadReal(q.CoinId, interval, ParseDate(q.From, "from") ?? DefaultFrom, null, coins, store, client, log, ct);
+                return Compare.Run(candles, until, train, test, new RiskSettings(), new SimulatedBroker(), q.InitialCash, Intervals.CandlesPerYear(interval))
+                    ?? throw new ArgumentException("No hay suficientes velas para una ventana");
             }));
     }
 
@@ -69,10 +90,9 @@ public static class BotEndpoints
         catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
     }
 
-    private static string Check(string interval, int fast, int slow, double cash)
+    private static string Check(string interval, double cash)
     {
         if (!BacktestIntervals.Contains(interval)) throw new ArgumentException("Intervalo no permitido (1h, 4h, 1d)");
-        if (fast < 2 || fast >= slow || slow > 500) throw new ArgumentException("Debe cumplirse 2 ≤ rápida < lenta ≤ 500");
         if (cash is < 100 or > 10_000_000) throw new ArgumentException("El capital inicial debe estar entre 100 y 10,000,000");
         return interval;
     }

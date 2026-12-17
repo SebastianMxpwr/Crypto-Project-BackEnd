@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 
 namespace Crypto.Api;
 
-public record BotStartRequest(string Mode, string CoinId, string Interval, int Fast, int Slow, double InitialCash, int? Seed);
+public record BotStartRequest(string Mode, string CoinId, string Interval, string? Strategy,
+    Dictionary<string, double>? Params, bool RegimeFilter, double InitialCash, int? Seed);
 public record EquityPoint(long Time, double Equity);
 public record TradeDto(DateTimeOffset EntryTime, DateTimeOffset ExitTime, double EntryPrice, double ExitPrice, double Qty,
     double NetPnl, double Fees, string Reason)
@@ -15,8 +16,8 @@ public record TradeDto(DateTimeOffset EntryTime, DateTimeOffset ExitTime, double
         t.ExitReason == "stop-loss" ? "stop" : t.ExitReason); // contract name for the broker's "stop-loss"
 }
 public record PositionDto(double Qty, double EntryPrice, double StopPrice, DateTimeOffset EntryTime);
-public record BotStatusDto(string State, string? Mode, string? CoinId, string? Symbol, string? Interval, int? Fast, int? Slow,
-    int? Seed, DateTimeOffset? StartedAt, double InitialCash, double Equity, double Cash, PositionDto? Position,
+public record BotStatusDto(string State, string? Mode, string? CoinId, string? Symbol, string? Interval, string? Strategy, string? StrategyName,
+    Dictionary<string, double>? Params, bool RegimeFilter, int? Seed, DateTimeOffset? StartedAt, double InitialCash, double Equity, double Cash, PositionDto? Position,
     double DayStartEquity, double MaxDailyLossPct, DateTimeOffset? KillSwitchAt, Metrics Metrics, int CandlesProcessed,
     DateTimeOffset? LastCandleTime, string? Error);
 public record BotSnapshot(BotStatusDto Status, CandleDto[] Candles, EquityPoint[] Equity, TradeDto[] Trades);
@@ -39,6 +40,7 @@ public sealed class BotRunner(IBotFeedFactory feeds, HistoryService history, IHu
         public Task Task = Task.CompletedTask;
         public List<CandleDto> Candles = []; public List<EquityPoint> Equity = [];
         public DateTimeOffset? LastCandleTime;
+        public string StrategyId = ""; public Dictionary<string, double> Resolved = [];
     }
 
     private readonly object _gate = new(); // HTTP requests read the state while the loop writes it
@@ -59,7 +61,9 @@ public sealed class BotRunner(IBotFeedFactory feeds, HistoryService history, IHu
         if (q.Mode is not ("demo" or "online")) throw new ArgumentException("Modo no válido (demo u online)");
         if (!history.TryGetCoin(q.CoinId, out var coin)) throw new ArgumentException("Moneda no encontrada");
         if (!Intervals.TryGetValue(q.Interval ?? "", out var span)) throw new ArgumentException("Intervalo no permitido (1m, 5m, 15m, 1h)");
-        if (q.Fast < 2 || q.Fast >= q.Slow || q.Slow > 500) throw new ArgumentException("Debe cumplirse 2 ≤ rápida < lenta ≤ 500");
+        var id = q.Strategy ?? "sma-cross";
+        var strategy = StrategyCatalog.Create(id, q.Params, q.RegimeFilter); // validates id, ranges and rules (ArgumentException)
+        var resolved = StrategyCatalog.Resolve(id, q.Params);
         if (q.InitialCash is < 100 or > 10_000_000) throw new ArgumentException("El capital inicial debe estar entre 100 y 10,000,000");
 
         int? seed = q.Mode == "demo" ? q.Seed ?? Random.Shared.Next(1, 1_000_000) : null;
@@ -67,9 +71,9 @@ public sealed class BotRunner(IBotFeedFactory feeds, HistoryService history, IHu
         lock (_gate)
         {
             if (_run?.State == "running") throw new InvalidOperationException("El bot ya está corriendo");
-            var session = new BotSession(new SmaCrossStrategy(q.Fast, q.Slow), new RiskSettings(), new SimulatedBroker(), q.InitialCash,
+            var session = new BotSession(strategy, new RiskSettings(), new SimulatedBroker(), q.InitialCash,
                 Crypto.Backtest.Intervals.CandlesPerYear(q.Interval));
-            run = _run = new Run(q, coin, seed, session);
+            run = _run = new Run(q, coin, seed, session) { StrategyId = id, Resolved = resolved };
             var feed = feeds.Create(q, coin, span, seed ?? 0);
             feed.OnError = msg =>
             {
@@ -171,11 +175,11 @@ public sealed class BotRunner(IBotFeedFactory feeds, HistoryService history, IHu
     private static BotStatusDto Build(Run? r)
     {
         if (r is null)
-            return new("stopped", null, null, null, null, null, null, null, null, 0, 0, 0, null, 0, new RiskSettings().MaxDailyLossPct,
+            return new("stopped", null, null, null, null, null, null, null, false, null, null, 0, 0, 0, null, 0, new RiskSettings().MaxDailyLossPct,
                 null, new Metrics(0, 0, 0, 0, 0, null, 0, 0, false), 0, null, null);
         var s = r.Session;
         var p = s.Portfolio;
-        return new(r.State, r.Req.Mode, r.Coin.Id, r.Coin.BinanceSymbol, r.Req.Interval, r.Req.Fast, r.Req.Slow, r.Seed, r.StartedAt,
+        return new(r.State, r.Req.Mode, r.Coin.Id, r.Coin.BinanceSymbol, r.Req.Interval, r.StrategyId, StrategyCatalog.Info(r.StrategyId).Name, r.Resolved, r.Req.RegimeFilter, r.Seed, r.StartedAt,
             s.InitialCash, s.Equity, s.Cash, p.InPosition ? new PositionDto(p.Qty, p.EntryPrice, p.StopPrice, p.EntryTime) : null,
             s.CandlesProcessed == 0 ? s.InitialCash : s.DayStartEquity, s.MaxDailyLossPct, s.KillSwitchTime, s.Metrics(), s.CandlesProcessed, r.LastCandleTime, r.Error);
     }

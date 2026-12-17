@@ -9,18 +9,28 @@ var ci = CultureInfo.InvariantCulture;
 const string Usage = """
     Uso:
       download --symbol BTCUSDT --interval 1h --from 2022-01-01 [--db ruta]
-      backtest --source synthetic|db [--seed 42 --candles 5000] [--symbol --interval --from --to] [--fast 20 --slow 50] [--db ruta]
-      walkforward --symbol BTCUSDT --interval 1h [--train 4320 --test 720] [--from --to] [--json reporte.json] [--db ruta]
+      backtest --source synthetic|db [--seed 42 --candles 5000] [--symbol --interval --from --to] [--fast 20 --slow 50]
+               [--strategy sma-cross|mean-reversion|breakout] [--param clave=valor ...] [--regime] [--db ruta]
+      walkforward --symbol BTCUSDT --interval 1h [--train 4320 --test 720] [--from --to] [--strategy ...] [--regime] [--json reporte.json] [--db ruta]
+      compare --symbol BTCUSDT --interval 1h [--until AAAA-MM-DD] [--include-holdout] [--from --train --test] [--db ruta]
       (sin subcomando = backtest con datos sintéticos)
     """;
 
 string cmd = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "backtest";
 var rest = args.Skip(args.Length > 0 && !args[0].StartsWith("--") ? 1 : 0).ToArray();
 var o = new Dictionary<string, string>();
-for (int i = 0; i < rest.Length; i += 2)
+var pars = new Dictionary<string, double>();
+for (int i = 0; i < rest.Length; i++)
 {
+    if (rest[i] is "--regime" or "--include-holdout") { o[rest[i]] = "1"; continue; }
     if (!rest[i].StartsWith("--") || i + 1 >= rest.Length) return Fail($"Argumento no válido: {rest[i]}");
-    o[rest[i]] = rest[i + 1];
+    if (rest[i] == "--param")
+    {
+        var kv = rest[++i].Split('=');
+        if (kv.Length != 2 || !double.TryParse(kv[1], NumberStyles.Float, ci, out var pv)) return Fail($"--param debe ser clave=valor, no {rest[i]}");
+        pars[kv[0]] = pv;
+    }
+    else o[rest[i]] = rest[++i];
 }
 
 try
@@ -30,6 +40,7 @@ try
         "download" => await Download(),
         "backtest" => Backtest(),
         "walkforward" => WalkForwardCmd(),
+        "compare" => CompareCmd(),
         _ => Fail($"Subcomando desconocido: {cmd}"),
     };
 }
@@ -92,7 +103,7 @@ int Backtest()
     else if (source == "db") { candles = LoadDb(symbol, interval); label = $"{symbol} {interval}, {candles.Count} velas reales"; }
     else return Fail("--source debe ser synthetic o db.");
 
-    var strategy = new SmaCrossStrategy(fast, slow);
+    var strategy = MakeStrategy(fast, slow);
     var r = BacktestEngine.Run(candles, strategy, new RiskSettings(), new SimulatedBroker(), candlesPerYear: Intervals.CandlesPerYear(interval));
     var m = r.Metrics;
     Console.WriteLine($"CryptoPulse - backtest ({strategy.Name}, {label})");
@@ -101,6 +112,16 @@ int Backtest()
     Console.WriteLine(new string('-', 46));
     Console.WriteLine("Simulación educativa. No es asesoría financiera.");
     return 0;
+}
+
+// --fast/--slow stay as shortcuts for sma-cross; --param wins over them.
+IStrategy MakeStrategy(int fast = 20, int slow = 50)
+{
+    string id = Str("--strategy", "sma-cross");
+    var p = new Dictionary<string, double>();
+    if (id == "sma-cross") { p["fast"] = fast; p["slow"] = slow; }
+    foreach (var (k, v) in pars) p[k] = v;
+    return StrategyCatalog.Create(id, p, o.ContainsKey("--regime"));
 }
 
 void Row(string k, string v) => Console.WriteLine($"{k,-28}{v,18}");
@@ -123,12 +144,17 @@ int WalkForwardCmd()
     int train = Int("--train", 4320), test = Int("--test", 720);
     var candles = LoadDb(symbol, interval);
     if (candles.Count < train + test) throw new ArgumentException($"Hay {candles.Count} velas; se necesitan al menos {train + test} (train + test).");
-    var res = WalkForward.Run(candles, train, test, new RiskSettings(), new SimulatedBroker(), candlesPerYear: Intervals.CandlesPerYear(interval));
+    string id = Str("--strategy", "sma-cross");
+    bool regime = o.ContainsKey("--regime");
+    StrategyCatalog.Info(id); // validates the id
+    var res = WalkForward.Run(candles, train, test, new RiskSettings(), new SimulatedBroker(), StrategyCatalog.Grid(id),
+        p => StrategyCatalog.Create(id, p, regime), candlesPerYear: Intervals.CandlesPerYear(interval));
 
-    Console.WriteLine($"CryptoPulse - walk-forward ({symbol} {interval}, train {train} / test {test} velas, rejilla SMA)");
-    Console.WriteLine($"{"#",3} {"Prueba desde",-16} {"hasta",-16} {"Fast/Slow",9} {"Sharpe tr.",10} {"Ret. test",10} {"Ops",4} {"Freno",5}");
+    Console.WriteLine($"CryptoPulse - walk-forward ({symbol} {interval}, {StrategyCatalog.Info(id).Name}{(regime ? " + filtro de régimen" : "")}, train {train} / test {test} velas)");
+    Console.WriteLine($"{"#",3} {"Prueba desde",-16} {"hasta",-16} {"Params",-24} {"Sharpe tr.",10} {"Ret. test",10} {"Ops",4} {"Freno",5}");
     foreach (var w in res.Windows)
-        Console.WriteLine($"{w.Index,3} {w.TestFrom:yyyy-MM-dd HH:mm} {w.TestTo:yyyy-MM-dd HH:mm} {(w.Fast is null ? "sin op." : $"{w.Fast}/{w.Slow}"),9} " +
+        Console.WriteLine($"{w.Index,3} {w.TestFrom:yyyy-MM-dd HH:mm} {w.TestTo:yyyy-MM-dd HH:mm} " +
+            $"{(w.Params is null ? "sin op." : string.Join(" ", w.Params.Select(kv => $"{kv.Key}={kv.Value.ToString("0.##", ci)}"))),-24} " +
             $"{w.TrainSharpe?.ToString("F2", ci) ?? "n/d",10} {w.TestReturnPct.ToString("F2", ci) + " %",10} {w.TestTrades,4} {(w.KillSwitch ? "SI" : "no"),5}");
     Console.WriteLine(new string('-', 46));
     Console.WriteLine("Resumen fuera de muestra (curva concatenada)");
@@ -141,5 +167,29 @@ int WalkForwardCmd()
         File.WriteAllText(path, JsonSerializer.Serialize(res, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"Reporte JSON: {path}");
     }
+    return 0;
+}
+
+int CompareCmd()
+{
+    string symbol = Str("--symbol", "BTCUSDT").ToUpperInvariant(), interval = Str("--interval", "1h");
+    var (dTrain, dTest) = Compare.DefaultWindows(interval);
+    int train = Int("--train", dTrain), test = Int("--test", dTest);
+    var all = Store().Load(symbol, interval, Date("--from"));
+    if (all.Count == 0) throw new ArgumentException($"No hay velas de {symbol} {interval} en la base. Corre primero: download --symbol {symbol} --interval {interval} --from AAAA-MM-DD");
+    DateTimeOffset? until = o.ContainsKey("--include-holdout") ? null : Date("--until") ?? DateTimeOffset.UtcNow.AddDays(-365);
+    var res = Compare.Run(all, until, train, test, new RiskSettings(), new SimulatedBroker(), 10_000, Intervals.CandlesPerYear(interval))
+        ?? throw new ArgumentException($"No hay suficientes velas antes de {until:yyyy-MM-dd} para una ventana de {train} + {test}.");
+
+    Console.WriteLine($"CryptoPulse - comparación walk-forward ({symbol} {interval}, train {train} / test {test}, {res.Windows} ventanas, {res.From:yyyy-MM-dd} a {res.To:yyyy-MM-dd})");
+    Console.WriteLine($"{"Estrategia",-34} {"Filtro",-6} {"Retorno",9} {"Caída máx.",11} {"Sharpe",7} {"Ops",5} {"%gan.",6} {"F.benef.",8}");
+    foreach (var r in res.Rows)
+        Console.WriteLine($"{r.Name,-34} {(r.RegimeFilter ? "si" : "no"),-6} {r.Metrics.TotalReturnPct.ToString("F2", ci) + " %",9} " +
+            $"{r.Metrics.MaxDrawdownPct.ToString("F2", ci) + " %",11} {r.Metrics.Sharpe.ToString("F2", ci),7} {r.Metrics.Trades,5} " +
+            $"{r.Metrics.WinRatePct.ToString("F1", ci),6} {r.Metrics.ProfitFactor?.ToString("F2", ci) ?? "n/d",8}");
+    Console.WriteLine($"{"Comprar y mantener (mismo tramo)",-34} {"",-6} {res.BuyHoldReturnPct.ToString("F2", ci) + " %",9}");
+    Console.WriteLine(new string('-', 46));
+    Console.WriteLine("Simulación educativa. No es asesoría financiera. Fuera de muestra; con comisiones y slippage.");
+    Console.WriteLine(res.Note);
     return 0;
 }
