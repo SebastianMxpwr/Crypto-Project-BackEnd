@@ -48,6 +48,18 @@ Crypto.Cli: download, backtest, walkforward y compare desde la terminal
 
 Pruebas: xUnit (motor, API con WebApplicationFactory, todo sin red) y Vitest en el front. CI en GitHub Actions en los dos repos.
 
+## Widget de escritorio (Windows)
+
+Ventana compacta (WinUI 3) que siempre está a la vista: las 5 monedas con precio y cambio de 24 h, el tipo de cambio USD/MXN (BCE, se refresca cada hora), el estado del bot simulado y un botón para abrir el tablero. Guarda posición y tamaño en `%LOCALAPPDATA%/CryptoPulse/widget.json`.
+
+Necesita la API corriendo (`dotnet run --project src/Crypto.Api --launch-profile http`); si no está, muestra "Sin conexión" y reintenta cada 5 s.
+
+- Visual Studio: abre `CryptoPulse.Widget.slnx`, plataforma **x64** y F5.
+- Consola: `dotnet run --project src/Crypto.Widget -p:Platform=x64`.
+- Variables opcionales: `CRYPTOPULSE_API` (por omisión `http://localhost:5080`) y `CRYPTOPULSE_WEB` (por omisión `http://localhost:4200`).
+
+El widget no va en `CryptoPulse.slnx` porque WinUI solo compila en Windows.
+
 ## Correr con Docker
 
 Con los dos repos en la misma carpeta (`Crypto-Project-BackEnd` y `Crypto-Project-Front`):

@@ -1,0 +1,85 @@
+<Window x:Class="Crypto.Widget.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Crypto.Widget"
+        Title="CryptoPulse">
+    <Grid Background="{StaticResource BgBrush}" Padding="14" RowSpacing="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="CryptoPulse" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Ellipse x:Name="Led" Width="10" Height="10" Fill="#FB7185" />
+                <TextBlock x:Name="ConnText" Text="Sin conexión" FontSize="12" Foreground="{StaticResource SoftTextBrush}" />
+            </StackPanel>
+            <ToggleButton x:Name="PinButton" Grid.Column="2" Width="34" Height="34" Padding="0" CornerRadius="10"
+                          AutomationProperties.Name="Fijar ventana siempre visible"
+                          ToolTipService.ToolTip="Siempre visible"
+                          Click="Pin_Click">
+                <FontIcon Glyph="&#xE718;" FontSize="14" />
+            </ToggleButton>
+        </Grid>
+
+        <Border Grid.Row="1" Background="{StaticResource SurfaceBrush}" CornerRadius="16" Padding="12,8">
+            <ItemsControl x:Name="CoinList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:CoinRow">
+                        <Grid Padding="0,6" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="56" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{x:Bind Symbol, Mode=OneWay}" FontWeight="SemiBold" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind Price, Mode=OneWay}" HorizontalAlignment="Right"
+                                       Typography.NumeralAlignment="Tabular" />
+                            <TextBlock Grid.Column="2" Text="{x:Bind Change, Mode=OneWay}" Width="92" TextAlignment="Right"
+                                       Foreground="{x:Bind ChangeBrush, Mode=OneWay}" Typography.NumeralAlignment="Tabular" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+
+        <Border Grid.Row="2" Background="{StaticResource SurfaceAltBrush}" CornerRadius="14" Padding="12,10">
+            <Grid>
+                <TextBlock Text="USD/MXN" Foreground="{StaticResource SoftTextBrush}" VerticalAlignment="Center" />
+                <StackPanel HorizontalAlignment="Right">
+                    <TextBlock x:Name="FxRateText" Text="—" FontSize="18" FontWeight="SemiBold" TextAlignment="Right"
+                               Typography.NumeralAlignment="Tabular" />
+                    <TextBlock x:Name="FxDateText" Text="" FontSize="11" Foreground="{StaticResource SoftTextBrush}" TextAlignment="Right" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="3" Background="{StaticResource SurfaceAltBrush}" CornerRadius="14" Padding="12,10">
+            <StackPanel Spacing="4">
+                <Grid>
+                    <TextBlock Text="Bot simulado" Foreground="{StaticResource SoftTextBrush}" />
+                    <TextBlock x:Name="BotState" Text="Sin datos" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                </Grid>
+                <TextBlock x:Name="BotInfo" Text="—" FontSize="12" />
+                <Grid>
+                    <TextBlock x:Name="BotCapital" Text="—" Typography.NumeralAlignment="Tabular" />
+                    <TextBlock x:Name="BotReturn" Text="—" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                </Grid>
+                <TextBlock x:Name="BotTrades" Text="" FontSize="12" Foreground="{StaticResource SoftTextBrush}" />
+            </StackPanel>
+        </Border>
+
+        <Button Grid.Row="4" HorizontalAlignment="Stretch" Background="{StaticResource PrimaryBrush}" Foreground="White"
+                CornerRadius="12" Padding="0,10" Content="Abrir tablero" Click="OpenDashboard_Click"
+                AutomationProperties.Name="Abrir tablero en el navegador" />
+    </Grid>
+</Window>

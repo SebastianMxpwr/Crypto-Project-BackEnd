@@ -21,6 +21,7 @@ public static class BotEndpoints
 
     public static void MapBotEndpoints(this WebApplication app)
     {
+        app.MapGet("/api/bot", (BotRunner bot) => bot.Status());
         app.MapGet("/api/bot/snapshot", (BotRunner bot) => bot.Snapshot());
         app.MapPost("/api/bot/start", async (BotStartRequest q, BotRunner bot) =>
         {

@@ -10,6 +10,11 @@ builder.Services.AddHttpClient<CoinGeckoClient>(c =>
     c.Timeout = TimeSpan.FromSeconds(15);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("CryptoPulse/1.0");
 });
+builder.Services.AddHttpClient<FxClient>(c =>
+{
+    c.BaseAddress = new Uri(builder.Configuration["Fx:BaseUrl"] ?? "https://api.frankfurter.dev/v1/");
+    c.Timeout = TimeSpan.FromSeconds(15);
+});
 builder.Services.AddHttpClient<BinanceKlinesClient>(c =>
 {
     c.BaseAddress = new Uri(BinanceKlinesClient.BaseUrl);
@@ -48,6 +53,7 @@ app.MapGet("/api/coins/{id}/history", async (string id, string? range, HistorySe
 });
 app.MapBotEndpoints();
 app.MapPortfolioEndpoints();
+app.MapFxEndpoints();
 app.MapHub<PricesHub>("/hubs/prices");
 app.MapHub<BotHub>("/hubs/bot");
 
