@@ -50,6 +50,8 @@ Pruebas: xUnit (motor, API con WebApplicationFactory, todo sin red) y Vitest en 
 
 ## Widget de escritorio (Windows)
 
+<img src="docs/img/widget.png" alt="Widget de escritorio" width="300" align="right">
+
 Ventana compacta (WinUI 3) que siempre está a la vista: las 5 monedas con precio y cambio de 24 h, el tipo de cambio USD/MXN (BCE, se refresca cada hora), el estado del bot simulado y un botón para abrir el tablero. Guarda posición y tamaño en `%LOCALAPPDATA%/CryptoPulse/widget.json`.
 
 Necesita la API corriendo (`dotnet run --project src/Crypto.Api --launch-profile http`); si no está, muestra "Sin conexión" y reintenta cada 5 s.

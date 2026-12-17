@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using Microsoft.UI;
 using Windows.UI;
 
 namespace Crypto.Widget;
@@ -141,6 +142,17 @@ public sealed partial class MainWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var scale = GetDpiForWindow(hwnd) / 96.0;
         if (AppWindow.Presenter is OverlappedPresenter p) p.IsMaximizable = false;
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            // The default title bar stays white regardless of the app theme.
+            var t = AppWindow.TitleBar;
+            Color bg = Color.FromArgb(255, 0x0C, 0x09, 0x15), hover = Color.FromArgb(255, 0x1D, 0x16, 0x33), soft = Color.FromArgb(255, 0xA7, 0x8B, 0xFA);
+            t.BackgroundColor = t.ButtonBackgroundColor = t.InactiveBackgroundColor = t.ButtonInactiveBackgroundColor = bg;
+            t.ForegroundColor = t.ButtonForegroundColor = Colors.White;
+            t.InactiveForegroundColor = t.ButtonInactiveForegroundColor = soft;
+            t.ButtonHoverBackgroundColor = hover; t.ButtonHoverForegroundColor = Colors.White;
+            t.ButtonPressedBackgroundColor = hover; t.ButtonPressedForegroundColor = Colors.White;
+        }
         AppWindow.Resize(new SizeInt32((int)(_settings.Width * scale), (int)(_settings.Height * scale)));
         // Saved position may belong to a monitor that is gone: only restore it if it lands on a display.
         var pos = new PointInt32(_settings.X, _settings.Y);

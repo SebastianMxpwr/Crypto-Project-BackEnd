@@ -27,7 +27,8 @@ public class FxTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("CoinGecko:Enabled", "false");
-            b.ConfigureTestServices(s => s.AddSingleton(new FxClient(new HttpClient(fx) { BaseAddress = new Uri("https://x.test/v1/") }, TimeProvider.System)));
+            // Only the network is faked: the real DI wiring (singleton, cache) is what gets tested.
+            b.ConfigureTestServices(s => s.AddHttpClient(nameof(FxClient)).ConfigurePrimaryHttpMessageHandler(() => fx));
         });
 
     [Fact]

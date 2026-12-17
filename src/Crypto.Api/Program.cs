@@ -10,11 +10,13 @@ builder.Services.AddHttpClient<CoinGeckoClient>(c =>
     c.Timeout = TimeSpan.FromSeconds(15);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("CryptoPulse/1.0");
 });
-builder.Services.AddHttpClient<FxClient>(c =>
+builder.Services.AddHttpClient(nameof(FxClient), c =>
 {
     c.BaseAddress = new Uri(builder.Configuration["Fx:BaseUrl"] ?? "https://api.frankfurter.dev/v1/");
     c.Timeout = TimeSpan.FromSeconds(15);
 });
+// Singleton so the 1 h cache survives between requests (a typed client would be transient).
+builder.Services.AddSingleton(sp => new FxClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(FxClient)), TimeProvider.System));
 builder.Services.AddHttpClient<BinanceKlinesClient>(c =>
 {
     c.BaseAddress = new Uri(BinanceKlinesClient.BaseUrl);
