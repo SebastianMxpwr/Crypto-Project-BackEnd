@@ -1,13 +1,65 @@
-# CryptoPulse — back (.NET 10)
+# CryptoPulse
 
-Proyecto personal de portafolio, iniciado en 2025 y retomado en 2026. Tiene dos partes:
+[![CI](https://github.com/SebastianMxpwr/Crypto-Project-BackEnd/actions/workflows/ci.yml/badge.svg)](https://github.com/SebastianMxpwr/Crypto-Project-BackEnd/actions/workflows/ci.yml)
 
-- **API de precios en vivo** (`src/Crypto.Api`): un `BackgroundService` consulta CoinGecko cada 60 s y empuja los precios por SignalR (`/hubs/prices`). También responde en `GET /api/prices`.
-- **Motor de un bot de trading que solo opera en simulación** (`src/Crypto.Core`, `Crypto.MarketData`, `Crypto.Backtest`, `Crypto.Cli`). Usa datos sintéticos (paseo aleatorio geométrico con regímenes de volatilidad y semilla fija), tres estrategias (cruce de medias, reversión a la media y ruptura) con filtro de régimen opcional, gestión de riesgo (stop por ATR, tamaño máximo y pérdida diaria máxima que apaga el bot) y un bróker simulado con comisión y slippage.
+Tablero de criptomonedas en tiempo real con un bot de trading **solo simulado**. Back en .NET 10 y front en Angular 22, en el repo [Crypto-Project-Front](https://github.com/SebastianMxpwr/Crypto-Project-Front). Es un proyecto personal de portafolio: empezó en 2025 como un esqueleto a medias y lo rehice en 2026.
 
 > Simulación educativa. No es asesoría financiera. No hay ejecución real ni llaves de exchange.
 
-## Correr
+![Recorrido por la app](docs/img/demo.gif)
+
+## Qué hace
+
+| Pantalla | Qué muestra |
+|----------|-------------|
+| Tablero | 5 monedas con precio y cambio en 24 h, empujados por SignalR cada 60 s desde CoinGecko |
+| Detalle | Velas de 7 días, 30 días o 1 año (Binance, guardadas en SQLite) y la vela actual se mueve en vivo |
+| Bot | Bot en simulación sobre datos sintéticos (demo) o velas reales de Binance (online): marcas de compra y venta, stop, curva de capital y métricas en vivo |
+| Backtest | Prueba simple, walk-forward y comparación de 3 estrategias con y sin filtro de régimen, solo fuera de muestra |
+| Portafolio | Compras y ventas ficticias con costo promedio y P/L en vivo |
+
+| | |
+|---|---|
+| ![Detalle](docs/img/detalle.png) | ![Comparar](docs/img/comparar.png) |
+| ![Bot](docs/img/bot.png) | ![Portafolio](docs/img/portafolio.png) |
+
+## Lo que encontró el bot
+
+Walk-forward de jun-2022 a dic-2025, fuera de muestra y con comisión y slippage. El último año queda reservado.
+
+| | BTC 1h | BTC 4h | ETH 1h |
+|---|---|---|---|
+| Mejor estrategia | Ruptura + filtro: −0.4 % | Ruptura + filtro: +18.9 % (PF 1.63, caída 9 %) | Cruce + filtro: +11.7 % |
+| Comprar y mantener | +356 % | +358 % | +200 % |
+
+Ninguna estrategia le gana a comprar y mantener en un periodo alcista. El filtro de régimen casi siempre ayuda. La app lo dice tal cual y avisa que quedarse con "la mejor" de varias también es sobreajuste.
+
+## Arquitectura
+
+```
+Angular 22 (signals, zoneless) ──HTTP + SignalR──▶ Crypto.Api (Minimal API, hubs /hubs/prices y /hubs/bot)
+                                                    ├─ PriceCollector (BackgroundService → CoinGecko)
+                                                    ├─ HistoryService (Binance klines → SQLite market.db)
+                                                    ├─ BotRunner ─▶ Crypto.Backtest (BotSession, walk-forward, compare)
+                                                    │               └─ Crypto.Core (indicadores, estrategias, riesgo, bróker simulado, ledger)
+                                                    └─ Portafolio (SQLite portfolio.db)
+Crypto.Cli: download, backtest, walkforward y compare desde la terminal
+```
+
+Pruebas: xUnit (motor, API con WebApplicationFactory, todo sin red) y Vitest en el front. CI en GitHub Actions en los dos repos.
+
+## Correr con Docker
+
+Con los dos repos en la misma carpeta (`Crypto-Project-BackEnd` y `Crypto-Project-Front`):
+
+```
+cd Crypto-Project-BackEnd
+docker compose up --build      # app en http://localhost:8080, API en http://localhost:5080
+```
+
+Si el front está en otra ruta: `FRONT_DIR=../otra/ruta docker compose up --build`.
+
+## Correr sin Docker
 
 ```
 dotnet test CryptoPulse.slnx
@@ -56,7 +108,5 @@ Registro manual de compras y ventas ficticias con costo promedio (sin saldo en e
 | `GET /api/portfolio/trades` | historial, de la más reciente a la más vieja |
 | `POST /api/portfolio/trades` | `{ coinId, side: "buy"\|"sell", quantity, priceUsd?, executedAt? }`; sin precio usa el actual. 400 datos inválidos, 409 sobreventa, 503 sin precio |
 | `DELETE /api/portfolio/trades/{id}` | 204; 404 si no existe; 409 si deja saldo negativo |
-
-El front (Angular 22) está en el repo `Crypto-Project-Front`, rama `v2`.
 
 Datos de precios: [CoinGecko](https://www.coingecko.com).
