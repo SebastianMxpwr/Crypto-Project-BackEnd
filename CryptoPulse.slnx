@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Crypto.Api/Crypto.Api.csproj" />
+    <Project Path="src/Crypto.Backtest/Crypto.Backtest.csproj" />
+    <Project Path="src/Crypto.Cli/Crypto.Cli.csproj" />
+    <Project Path="src/Crypto.Core/Crypto.Core.csproj" />
+    <Project Path="src/Crypto.MarketData/Crypto.MarketData.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Crypto.Api.Tests/Crypto.Api.Tests.csproj" />
+    <Project Path="tests/Crypto.Core.Tests/Crypto.Core.Tests.csproj" />
+  </Folder>
+</Solution>
