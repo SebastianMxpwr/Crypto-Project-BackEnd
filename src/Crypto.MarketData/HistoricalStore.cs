@@ -61,20 +61,33 @@ public sealed class HistoricalStore
 
     public (int Count, DateTimeOffset? Last) Stats(string symbol, string interval)
     {
+        var (count, _, last) = Range(symbol, interval);
+        return (count, last);
+    }
+
+    public (int Count, DateTimeOffset? First, DateTimeOffset? Last) Range(string symbol, string interval)
+    {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*), MAX(open_time) FROM candles WHERE symbol=$s AND interval=$i";
+        cmd.CommandText = "SELECT COUNT(*), MIN(open_time), MAX(open_time) FROM candles WHERE symbol=$s AND interval=$i";
         cmd.Parameters.AddWithValue("$s", symbol);
         cmd.Parameters.AddWithValue("$i", interval);
         using var r = cmd.ExecuteReader();
         r.Read();
-        return ((int)r.GetInt64(0), r.IsDBNull(1) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(1)));
+        DateTimeOffset? At(int i) => r.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(i));
+        return ((int)r.GetInt64(0), At(1), At(2));
     }
 
-    /// <summary>Incremental download: resumes after the last stored candle (or at `from` if none). Returns new candles stored.</summary>
+    /// <summary>
+    /// Incremental download: backfills from `from` up to the first stored candle if `from` is earlier,
+    /// then resumes after the last stored candle (or at `from` if none). Returns new candles stored.
+    /// </summary>
     public async Task<int> SyncAsync(BinanceKlinesClient client, string symbol, string interval, DateTimeOffset from, CancellationToken ct = default)
     {
-        var (before, last) = Stats(symbol, interval);
+        var (before, first, last) = Range(symbol, interval);
+        // Before the pair's listing date Binance returns nothing, so this costs one empty request per sync.
+        if (first is not null && from < first)
+            Save(symbol, interval, await client.GetKlinesAsync(symbol, interval, from, first.Value.AddMilliseconds(-1), ct));
         var start = last is null ? from : last.Value.AddMilliseconds(1);
         Save(symbol, interval, await client.GetKlinesAsync(symbol, interval, start, null, ct));
         return Stats(symbol, interval).Count - before;

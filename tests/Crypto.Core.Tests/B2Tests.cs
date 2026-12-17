@@ -80,6 +80,25 @@ public class MarketDataTests
         }
         finally { foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) try { File.Delete(f); } catch { } }
     }
+
+    [Fact]
+    public async Task Sync_BackfillsWhenFromIsBeforeFirstStoredCandle()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cp-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new HistoricalStore(path);
+            var from = DateTimeOffset.FromUnixTimeMilliseconds(T0);
+            Assert.Equal(600, await store.SyncAsync(Client(new FakeKlines(Serve)), "BTCUSDT", "1h", from.AddHours(500)));
+
+            var h = new FakeKlines(Serve);
+            Assert.Equal(500, await store.SyncAsync(Client(h), "BTCUSDT", "1h", from));
+            Assert.Equal(T0, h.StartTimes[0]); // backfill starts at the requested `from`
+            Assert.Equal(from, store.Load("BTCUSDT", "1h")[0].Time);
+            Assert.Equal(1100, store.Stats("BTCUSDT", "1h").Count);
+        }
+        finally { foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(path) + "*")) try { File.Delete(f); } catch { } }
+    }
 }
 
 public class WalkForwardTests
