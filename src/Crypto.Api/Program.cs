@@ -23,8 +23,9 @@ builder.Services.AddSingleton<IBotFeedFactory, BotFeedFactory>();
 builder.Services.AddSingleton<BotRunner>();
 builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
+var origins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() is { Length: > 0 } o ? o : ["http://localhost:4200"];
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
-    p.WithOrigins("http://localhost:4200").AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+    p.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
 if (builder.Configuration.GetValue("CoinGecko:Enabled", true))
     builder.Services.AddHostedService<PriceCollector>();

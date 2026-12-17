@@ -1,0 +1,22 @@
+services:
+  api:
+    build: .
+    ports:
+      - "5080:8080"
+    volumes:
+      - cryptopulse-data:/data
+    environment:
+      Cors__Origins__0: http://localhost:8080
+      # CoinGecko__ApiKey: ""   # opcional, define el valor en tu entorno
+  web:
+    build:
+      context: ${FRONT_DIR:-../Crypto-Project-Front}
+      args:
+        API_URL: http://localhost:5080
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
+volumes:
+  cryptopulse-data:
