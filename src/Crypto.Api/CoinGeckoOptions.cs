@@ -1,6 +1,6 @@
 namespace Crypto.Api;
 
-public record CoinConfig(string Id, string Symbol, string Name);
+public record CoinConfig(string Id, string Symbol, string Name, string BinanceSymbol);
 
 public class CoinGeckoOptions
 {
@@ -9,10 +9,10 @@ public class CoinGeckoOptions
     public string? ApiKey { get; set; }
     public CoinConfig[] Coins { get; set; } =
     [
-        new("bitcoin", "BTC", "Bitcoin"),
-        new("ethereum", "ETH", "Ethereum"),
-        new("solana", "SOL", "Solana"),
-        new("ripple", "XRP", "XRP"),
-        new("cardano", "ADA", "Cardano"),
+        new("bitcoin", "BTC", "Bitcoin", "BTCUSDT"),
+        new("ethereum", "ETH", "Ethereum", "ETHUSDT"),
+        new("solana", "SOL", "Solana", "SOLUSDT"),
+        new("ripple", "XRP", "XRP", "XRPUSDT"),
+        new("cardano", "ADA", "Cardano", "ADAUSDT"),
     ];
 }

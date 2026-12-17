@@ -1,4 +1,5 @@
 using Crypto.Api;
+using Crypto.MarketData;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -9,6 +10,13 @@ builder.Services.AddHttpClient<CoinGeckoClient>(c =>
     c.Timeout = TimeSpan.FromSeconds(15);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("CryptoPulse/1.0");
 });
+builder.Services.AddHttpClient<BinanceKlinesClient>(c =>
+{
+    c.BaseAddress = new Uri(BinanceKlinesClient.BaseUrl);
+    c.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddSingleton(_ => new HistoricalStore(builder.Configuration["MarketData:DbPath"]));
+builder.Services.AddSingleton<HistoryService>();
 builder.Services.AddSingleton<PriceStore>();
 builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
@@ -27,6 +35,13 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors();
 app.MapGet("/api/prices", (PriceStore store) => store.Latest);
+app.MapGet("/api/coins/{id}/history", async (string id, string? range, HistoryService history, CancellationToken ct) =>
+{
+    if (!history.TryGetCoin(id, out var coin)) return Results.NotFound(new { error = "Moneda no encontrada" });
+    if (!HistoryService.Ranges.TryGetValue(range ?? "7d", out var spec)) return Results.BadRequest(new { error = "Rango no válido" });
+    var res = await history.GetAsync(coin, range ?? "7d", spec, ct);
+    return res is null ? Results.Json(new { error = "Historial no disponible" }, statusCode: 503) : Results.Ok(res);
+});
 app.MapHub<PricesHub>("/hubs/prices");
 
 app.Run();

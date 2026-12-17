@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Crypto.Api;
+using Crypto.MarketData;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
@@ -103,5 +105,124 @@ public class ApiTests
 
         Assert.Equal("http://localhost:4200", res.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Equal("true", res.Headers.GetValues("Access-Control-Allow-Credentials").Single());
+    }
+
+    // ---- C2: historial de velas ----
+
+    /// <summary>Binance falso: genera velas cerradas desde startTime (alineado) hasta ahora.</summary>
+    class FakeBinance(bool fail = false) : HttpMessageHandler
+    {
+        public int Calls;
+        public bool Fail = fail;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            await Task.Delay(100, ct); // deja que peticiones simultaneas se encimen
+            if (Fail) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            var q = System.Web.HttpUtility.ParseQueryString(r.RequestUri!.Query);
+            long step = q["interval"] switch { "1h" => 3600, "4h" => 14400, _ => 86400 } * 1000L;
+            long start = (long.Parse(q["startTime"]!) + step - 1) / step * step;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var rows = new List<string>();
+            for (long t = start; t + step - 1 < now && rows.Count < 1000; t += step)
+                rows.Add($"[{t},\"1\",\"2\",\"0.5\",\"1.5\",\"10\",{t + step - 1},\"0\",1,\"0\",\"0\",\"0\"]");
+            return Json($"[{string.Join(',', rows)}]");
+        }
+    }
+
+    static WebApplicationFactory<Program> NewHistoryFactory(FakeBinance binance, string db) =>
+        NewFactory().WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+        {
+            s.AddSingleton(new HistoricalStore(db));
+            s.AddSingleton(new BinanceKlinesClient(new HttpClient(binance), pause: TimeSpan.Zero));
+        }));
+
+    static string TempDb() => Path.Combine(Path.GetTempPath(), $"cp-{Guid.NewGuid():N}.db");
+
+    [Fact]
+    public async Task History_7d_returns_168_hourly_candles_with_contract()
+    {
+        await using var f = NewHistoryFactory(new FakeBinance(), TempDb());
+
+        var res = await f.CreateClient().GetAsync("/api/coins/bitcoin/history");
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var root = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal(["id", "symbol", "range", "interval", "candles"], root.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(("bitcoin", "BTC", "7d", "1h"), (root.GetProperty("id").GetString(), root.GetProperty("symbol").GetString(),
+            root.GetProperty("range").GetString(), root.GetProperty("interval").GetString()));
+        var c = root.GetProperty("candles");
+        Assert.Equal(168, c.GetArrayLength());
+        Assert.Equal(["time", "open", "high", "low", "close", "volume"], c[0].EnumerateObject().Select(p => p.Name));
+        var times = c.EnumerateArray().Select(e => e.GetProperty("time").GetInt64()).ToArray();
+        Assert.Equal(times.Order(), times);
+        Assert.All(times.Zip(times.Skip(1)), p => Assert.Equal(3600, p.Second - p.First));
+        Assert.True(times[0] < 10_000_000_000); // segundos, no ms
+    }
+
+    [Fact]
+    public async Task History_unknown_coin_404_and_bad_range_400()
+    {
+        await using var f = NewHistoryFactory(new FakeBinance(), TempDb());
+        var http = f.CreateClient();
+
+        var r1 = await http.GetAsync("/api/coins/dogecoin/history");
+        var r2 = await http.GetAsync("/api/coins/bitcoin/history?range=5y");
+
+        Assert.Equal(HttpStatusCode.NotFound, r1.StatusCode);
+        Assert.Equal("Moneda no encontrada", JsonDocument.Parse(await r1.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, r2.StatusCode);
+        Assert.Equal("Rango no válido", JsonDocument.Parse(await r2.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task History_second_request_within_sync_window_does_not_call_binance()
+    {
+        var b = new FakeBinance();
+        await using var f = NewHistoryFactory(b, TempDb());
+        var http = f.CreateClient();
+
+        await http.GetAsync("/api/coins/ethereum/history?range=30d");
+        var calls = b.Calls;
+        var res = await http.GetAsync("/api/coins/ethereum/history?range=30d");
+
+        Assert.True(calls > 0);
+        Assert.Equal(calls, b.Calls);
+        Assert.Equal(180, JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("candles").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task History_binance_down_serves_stored_or_503()
+    {
+        var db = TempDb();
+        var b = new FakeBinance();
+        await using var f = NewHistoryFactory(b, db);
+        // sin datos y Binance caido -> 503
+        b.Fail = true;
+        var empty = await f.CreateClient().GetAsync("/api/coins/solana/history?range=1y");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, empty.StatusCode);
+        Assert.Equal("Historial no disponible", JsonDocument.Parse(await empty.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
+
+        // con datos guardados y Binance caido -> 200 con lo guardado
+        b.Fail = false;
+        new HistoricalStore(db).Save("ADAUSDT", "1h", Enumerable.Range(1, 5).Select(i =>
+            new Crypto.Core.Candle(DateTimeOffset.UtcNow.AddHours(-i), 1, 2, 0.5, 1.5, 10)));
+        b.Fail = true;
+        var stored = await f.CreateClient().GetAsync("/api/coins/cardano/history");
+        Assert.Equal(HttpStatusCode.OK, stored.StatusCode);
+        Assert.Equal(5, JsonDocument.Parse(await stored.Content.ReadAsStringAsync()).RootElement.GetProperty("candles").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task History_simultaneous_requests_download_once()
+    {
+        var b = new FakeBinance();
+        await using var f = NewHistoryFactory(b, TempDb());
+        var http = f.CreateClient();
+
+        var rs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => http.GetAsync("/api/coins/bitcoin/history")));
+
+        Assert.All(rs, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        Assert.Equal(1, b.Calls); // 168 velas caben en una pagina
     }
 }
