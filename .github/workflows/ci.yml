@@ -8,9 +8,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore
-      - run: dotnet build --no-restore -c Release
-      - run: dotnet test --no-build -c Release
+      - run: dotnet restore CryptoPulse.slnx
+      - run: dotnet build CryptoPulse.slnx --no-restore -c Release
+      - run: dotnet test CryptoPulse.slnx --no-build -c Release
   widget:
     runs-on: windows-latest
     steps:
